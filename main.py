@@ -4,14 +4,15 @@ from argparse import ArgumentParser, Namespace
 
 from rich.console import Console
 from rich.panel import Panel
+from rich.pretty import pprint
 
+from knowledgeflow.agent.graph import build_graph
+from knowledgeflow.agent.state import AgentState
 from knowledgeflow.config import Settings
 from knowledgeflow.embedder import VectorStore
-from knowledgeflow.generator import AnswerGenerator
 from knowledgeflow.loader import DocumentLoader
 from knowledgeflow.retriever import Retriever
 from knowledgeflow.splitter import ChunkSplitter
-from knowledgeflow.state_graph import QueryStateGraph
 
 
 def build_parser() -> ArgumentParser:
@@ -53,59 +54,51 @@ def run_ingest(config: Settings, console: Console) -> None:
 
 
 def run_query(config: Settings, question: str, debug: bool, console: Console) -> None:
-    """Run a LangGraph query workflow over an ingested vector store."""
+    """Run a LangGraph agent query workflow over an ingested vector store."""
     vector_store = VectorStore(config=config, console=console)
     if vector_store.is_empty():
         console.print(
-            "[red]Vector store is empty. Run `python main.py ingest` before querying.[/red]"
+            "[red]No documents ingested yet. Run: python main.py ingest[/red]"
         )
         return
 
     retriever = Retriever(vector_store=vector_store, config=config)
-    generator = AnswerGenerator(config=config)
-    query_graph = QueryStateGraph(retriever=retriever, generator=generator, console=console)
+    agent = build_graph(config=config, retriever=retriever, console=console)
 
-    state = query_graph.run(question=question, debug=debug)
-    retrieved_docs = state["retrieved_docs"]
-    if not retrieved_docs:
+    initial_state: AgentState = {
+        "query": question,
+        "original_query": question,
+        "query_type": "",
+        "retrieved_chunks": [],
+        "context": "",
+        "answer": "",
+        "confidence_score": 0.0,
+        "critique_reasoning": "",
+        "retry_count": 0,
+        "sources": [],
+        "final_answer": "",
+        "answer_metadata": {},
+    }
+
+    console.print("\n[bold]Running KnowledgeFlow agent...[/bold]\n")
+    final_state = agent.invoke(initial_state)
+
+    console.print(Panel(final_state["final_answer"], title="Answer", border_style="green"))
+    console.print(f"Query type:  [cyan]{final_state['query_type']}[/cyan]")
+    console.print(f"Confidence:  [cyan]{final_state['confidence_score']:.2f}[/cyan]")
+    if final_state["retry_count"] > 0:
+        console.print(f"Retries:     [yellow]{final_state['retry_count']}[/yellow]")
+
+    console.print("\n[bold]Sources used:[/bold]")
+    for source in final_state["sources"]:
         console.print(
-            "[yellow]No relevant chunks passed the similarity threshold. "
-            "Try a broader question or ingest more documents.[/yellow]"
+            f"  • {source['source']}  "
+            f"(chunk {source['chunk_index']}, {source['char_count']} chars)"
         )
-        return
-
-    formatted_context = state["formatted_context"]
-    answer = state["answer"]
-
-    console.print(Panel(answer, title="Answer", border_style="green"))
-
-    console.print("[bold]Sources used:[/bold]")
-    for document in retrieved_docs:
-        source = str(document.metadata.get("source", "unknown"))
-        chunk_index = int(document.metadata.get("chunk_index", -1))
-        char_count = int(document.metadata.get("char_count", len(document.page_content)))
-        console.print(f"  • {source}  (chunk {chunk_index}, {char_count} chars)")
-
-    raw_context = "\n\n".join(
-        [
-            (
-                f"[Source: {doc.metadata.get('source', 'unknown')}, "
-                f"chunk {doc.metadata.get('chunk_index', -1)}]\n"
-                f"{doc.page_content}"
-            )
-            for doc in retrieved_docs
-        ]
-    )
-    console.print(Panel(raw_context, title="Retrieved context (debug)", border_style="blue"))
 
     if debug:
-        console.print(
-            Panel(
-                formatted_context,
-                title="Full formatted context sent to LLM (--debug)",
-                border_style="magenta",
-            )
-        )
+        console.print("\n[bold dim]Full agent state (debug):[/bold dim]")
+        pprint(final_state)
 
 
 def main() -> None:

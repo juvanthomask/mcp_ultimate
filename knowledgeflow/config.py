@@ -47,6 +47,16 @@ class Settings:
     # A larger corpus broadens coverage but increases ingest time.
     docs_dir: str = "./docs"
 
+    # Self-critique score below this triggers a query rewrite.
+    # Lower = more retries (more tokens spent, potentially better answers).
+    # Higher = fewer retries (faster, but may return low-confidence answers).
+    # Good range: 0.65 - 0.85
+    confidence_threshold: float = 0.75
+
+    # Maximum number of query rewrite + retrieval cycles.
+    # Prevents infinite loops when the document doesn't contain the answer.
+    max_retries: int = 2
+
     @classmethod
     def from_env(cls) -> "Settings":
         """Load settings from .env and process environment."""
@@ -69,6 +79,8 @@ class Settings:
             top_k=int(os.getenv("TOP_K", "5")),
             chroma_persist_dir=os.getenv("CHROMA_PERSIST_DIR", "./chroma_db"),
             docs_dir=os.getenv("DOCS_DIR", "./docs"),
+            confidence_threshold=float(os.getenv("CONFIDENCE_THRESHOLD", "0.75")),
+            max_retries=int(os.getenv("MAX_RETRIES", "2")),
         )
 
     @property

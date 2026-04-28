@@ -11,6 +11,7 @@ from knowledgeflow.generator import AnswerGenerator
 from knowledgeflow.loader import DocumentLoader
 from knowledgeflow.retriever import Retriever
 from knowledgeflow.splitter import ChunkSplitter
+from knowledgeflow.state_graph import QueryStateGraph
 
 
 def build_parser() -> ArgumentParser:
@@ -52,7 +53,7 @@ def run_ingest(config: Settings, console: Console) -> None:
 
 
 def run_query(config: Settings, question: str, debug: bool, console: Console) -> None:
-    """Run retrieval and generation over an already-ingested vector store."""
+    """Run a LangGraph query workflow over an ingested vector store."""
     vector_store = VectorStore(config=config, console=console)
     if vector_store.is_empty():
         console.print(
@@ -62,8 +63,10 @@ def run_query(config: Settings, question: str, debug: bool, console: Console) ->
 
     retriever = Retriever(vector_store=vector_store, config=config)
     generator = AnswerGenerator(config=config)
+    query_graph = QueryStateGraph(retriever=retriever, generator=generator, console=console)
 
-    retrieved_docs = retriever.retrieve(question)
+    state = query_graph.run(question=question, debug=debug)
+    retrieved_docs = state["retrieved_docs"]
     if not retrieved_docs:
         console.print(
             "[yellow]No relevant chunks passed the similarity threshold. "
@@ -71,8 +74,8 @@ def run_query(config: Settings, question: str, debug: bool, console: Console) ->
         )
         return
 
-    formatted_context = retriever.format_context(retrieved_docs)
-    answer = generator.generate(question, formatted_context)
+    formatted_context = state["formatted_context"]
+    answer = state["answer"]
 
     console.print(Panel(answer, title="Answer", border_style="green"))
 
